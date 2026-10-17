@@ -17,7 +17,7 @@ A simple CLI that translates natural language into shell commands using AI. Just
    ```bash
    cp .env.example .env
    ```
-   Edit `.env` and set `AI_PROVIDER` to `openai` or `vertex`, then fill in the credentials for your chosen provider.
+   Edit `.env` if needed: it defaults to `openrouter` (free models). For `openai` or `vertex`, set `AI_PROVIDER` accordingly and fill in that provider's credentials.
 
 3. **Create the alias:**
    ```bash
@@ -78,8 +78,9 @@ $ pls where am i
 * **Natural Language to Command:** Just type what you want to do - no need to remember complex syntax
 * **Instant Execution:** Shows the command in color, then runs it automatically
 * **Context-Aware:** Knows your current directory for accurate file operations
-* **Multiple AI Providers:** Choose between OpenAI (Azure) and Google Vertex AI (Gemini)
+* **Multiple AI Providers:** Choose between OpenRouter (free models, default), OpenAI (Azure) and Google Vertex AI (Gemini)
 * **Command Caching:** Optional Weaviate integration for semantic caching across sessions
+* **Usage Stats:** Every run ends with the serving model, token counts and exact cost (like `explain.sh`)
 * **Debug & Verbose:** `-v` for API details, `-d` for shell trace, `-h` for help
 * **Graceful Fallback:** Non-shell queries respond with a helpful message instead of errors
 
@@ -117,6 +118,17 @@ $ pls show my files          # Similar query - finds cached result
 ## Configuration
 
 Set `AI_PROVIDER` in your `.env` to choose a provider, then fill in the corresponding credentials.
+
+### OpenRouter (default, free models)
+
+```env
+AI_PROVIDER=openrouter
+AI_MODEL=openrouter/free
+```
+
+`openrouter/free` is the Free Models Router, which auto-picks a free model per request. You can pin any model id from `~/bin/llm.sh model list` instead, e.g. `google/gemma-4-31b-it:free`.
+
+Authentication: set `OPENROUTER_API_KEY` in `.env`, or reuse the key already stored by `~/bin/llm.sh key add` (kept in `~/.llm_config`, outside this repo). `.env` is git-ignored — never commit real keys.
 
 ### OpenAI (Azure)
 

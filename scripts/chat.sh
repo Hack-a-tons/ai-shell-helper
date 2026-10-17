@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Translates natural language to shell commands via OpenAI or Google Vertex AI.
+# Translates natural language to shell commands via OpenRouter, OpenAI or Google Vertex AI.
 
 cd "$(dirname $0)"
 
@@ -63,6 +63,13 @@ extract_command() {
             cmd=$(echo "$response" | sed -n 's/.*"content": *"\([^"]*\)".*/\1/p' | head -1)
         fi
     fi
+    # Some chat models wrap the command in tool-call markup despite the system
+    # prompt (e.g. <|tool_call_start|>[bash(command='pwd')]<|tool_call_end|>).
+    # Unwrap the common shapes back to the bare command.
+    if [[ "$cmd" == *"<|tool_call"* || "$cmd" == *"<tool_call"* || "$cmd" == *"<function"* ]]; then
+        inner=$(echo "$cmd" | sed -n -e "s/.*command=['\"]\([^'\"]*\)['\"].*/\1/p" -e 's/.*"command": *"\([^"]*\)".*/\1/p' | head -1)
+        [ -n "$inner" ] && cmd="$inner"
+    fi
     echo "$cmd" | sed 's/^`//; s/`$//; s/^[[:space:]]*//; s/[[:space:]]*$//'
 }
 
@@ -93,6 +100,60 @@ if [ "$AI_PROVIDER" = "openai" ]; then
         echo >&2 "--- Response ---"
         echo >&2 "$RESPONSE"
         echo >&2 ""
+    fi
+
+    extract_command "$RESPONSE" "openai"
+
+# ============================================================
+# OpenRouter (free models, OpenAI-compatible API)
+# ============================================================
+elif [ "$AI_PROVIDER" = "openrouter" ]; then
+    # Key resolution: OPENROUTER_API_KEY from .env wins; otherwise reuse the
+    # key already stored by llm.sh in ~/.llm_config (outside this repo, so no
+    # secret ever has to live in the public checkout).
+    if [ -z "$OPENROUTER_API_KEY" ] && [ -f "$HOME/.llm_config" ]; then
+        # shellcheck disable=SC1090
+        . "$HOME/.llm_config" 2>/dev/null
+        OPENROUTER_API_KEY="${OPENROUTER_API_KEY:-$OR_API_KEY}"
+    fi
+    if [ -z "$OPENROUTER_API_KEY" ]; then
+        echo >&2 "Missing OPENROUTER_API_KEY in .env (or run '~/bin/llm.sh key add <key>' to reuse its key)"
+        exit 1
+    fi
+
+    MODEL="${1:-${AI_MODEL:-openrouter/free}}"
+
+    if [ "$VERBOSE" -eq 1 ]; then
+        echo >&2 "--- Request ---"
+        echo >&2 "POST https://openrouter.ai/api/v1/chat/completions (model: $MODEL)"
+        echo >&2 "Body: {\"model\":\"$MODEL\",\"messages\":[{\"role\":\"system\",\"content\":\"...\"},{\"role\":\"user\",\"content\":\"$MESSAGE\"}]}"
+        echo >&2 ""
+    fi
+
+    RESPONSE=$(curl -s "https://openrouter.ai/api/v1/chat/completions" \
+        -H "Content-Type: application/json" \
+        -H "Authorization: Bearer $OPENROUTER_API_KEY" \
+        -H "HTTP-Referer: https://github.com/Hack-a-tons/ai-shell-helper" \
+        -H "X-Title: ai-shell-helper" \
+        -d "{\"model\":\"$MODEL\",\"messages\":[{\"role\":\"system\",\"content\":\"$SYSTEM_PROMPT\"},{\"role\":\"user\",\"content\":\"$MESSAGE\"}]}")
+
+    if [ "$VERBOSE" -eq 1 ]; then
+        echo >&2 "--- Response ---"
+        echo >&2 "$RESPONSE"
+        echo >&2 ""
+    fi
+
+    # Usage stats to stderr (stdout stays the bare command): serving model,
+    # token counts and exact cost, explain.sh-style.
+    if command -v jq >/dev/null 2>&1 && echo "$RESPONSE" | jq -e '.usage' >/dev/null 2>&1; then
+        SERVING_MODEL=$(echo "$RESPONSE" | jq -r '.model // empty')
+        [ -z "$SERVING_MODEL" ] && SERVING_MODEL="$MODEL"
+        IN_TOKENS=$(echo "$RESPONSE" | jq -r '.usage.prompt_tokens // 0')
+        OUT_TOKENS=$(echo "$RESPONSE" | jq -r '.usage.completion_tokens // 0')
+        REQ_COST=$(echo "$RESPONSE" | jq -r '.usage.cost // 0')
+        if [ "$REQ_COST" = "0" ]; then COST_LABEL="free"; else COST_LABEL="\$$REQ_COST"; fi
+        echo >&2 "Usage (OpenRouter: exact cost):"
+        echo >&2 "  $SERVING_MODEL: 1 call, $IN_TOKENS in / $OUT_TOKENS out tokens ($COST_LABEL)"
     fi
 
     extract_command "$RESPONSE" "openai"
@@ -182,6 +243,6 @@ elif [ "$AI_PROVIDER" = "vertex" ]; then
     extract_command "$RESPONSE" "vertex"
 
 else
-    echo >&2 "Unknown AI_PROVIDER: $AI_PROVIDER (expected 'openai' or 'vertex')"
+    echo >&2 "Unknown AI_PROVIDER: $AI_PROVIDER (expected 'openrouter', 'openai' or 'vertex')"
     exit 1
 fi

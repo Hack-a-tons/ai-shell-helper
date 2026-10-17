@@ -32,6 +32,19 @@ for arg in "$@"; do
     esac
 done
 QUERY="${ARGS[*]}"
+USAGE_STATS=""
+
+# Print LLM usage stats collected from this run's AI call, if any.
+# Cached commands made no AI call, so there is nothing to show for them.
+print_usage_stats() {
+    if [ -n "$USAGE_STATS" ]; then
+        echo "$USAGE_STATS"
+        if [ -x "$HOME/bin/llm.sh" ]; then
+            QUOTA=$(~/bin/llm.sh balance 2>/dev/null | grep -i "free models today" | sed 's/^/  /')
+            [ -n "$QUOTA" ] && echo "$QUOTA"
+        fi
+    fi
+}
 
 if [ "$DEBUG" -eq 1 ]; then
     set -x
@@ -66,9 +79,13 @@ else
         FULL_OUTPUT=$(./scripts/chat.sh "" "$QUERY" "$USER_PWD" -v 2>&1)
         COMMAND=$(echo "$FULL_OUTPUT" | tail -1)
         echo "$FULL_OUTPUT" | sed '$d'
+        USAGE_STATS=$(echo "$FULL_OUTPUT" | grep -A1 '^Usage (OpenRouter')
     else
-        # Normal: same pattern as original (2>/dev/null suppresses stderr)
-        COMMAND=$(./scripts/chat.sh "" "$QUERY" "$USER_PWD" 2>/dev/null)
+        # Normal: stdout is the command; stash stderr (usage stats) for the end
+        TMPERR=$(mktemp)
+        COMMAND=$(./scripts/chat.sh "" "$QUERY" "$USER_PWD" 2>"$TMPERR")
+        USAGE_STATS=$(grep -A1 '^Usage (OpenRouter' "$TMPERR" || true)
+        rm -f "$TMPERR"
     fi
     echo -e "\033[36m> $COMMAND\033[0m"
 
@@ -81,6 +98,7 @@ fi
 # Validate that a real command was returned
 if [ -z "$COMMAND" ] || [ "$COMMAND" = "null" ]; then
     echo -e "\033[31mError: No command returned (empty or invalid AI response).\033[0m" >&2
+    print_usage_stats
     exit 1
 fi
 
@@ -106,7 +124,11 @@ if [[ "$COMMAND" == *$'\n'* ]]; then
     bash "$TMPSCRIPT"
     EXIT_CODE=$?
     rm -f "$TMPSCRIPT"
+    print_usage_stats
     exit $EXIT_CODE
 else
     eval "$COMMAND"
+    EXIT_CODE=$?
+    print_usage_stats
+    exit $EXIT_CODE
 fi
